@@ -1,0 +1,315 @@
+---
+title: "Business Forecasting – Final Exam"
+author: "Charanya Gorthi"
+date: "2026-12-08"
+output: html_document
+---
+
+** Part A **
+
+A1. Neural Networks and Regression
+
+A neural network is called "a regression that is allowed to bend" because it can learn nonlinear relationships between input and output variables using hidden layers and activation functions, rather than being limited to a straight-line relationship like ordinary linear regression. Without a hidden layer, a neural network behaves like a linear regression model because it cannot learn complex nonlinear patterns.
+
+A2. Scaling
+
+Scaling changes the numerical range of each input variable so that all variables are on a similar scale, often between 0 and 1. Neural networks need scaling because variables with very different ranges can affect the learning process unevenly and make training slower or less stable. Decision trees do not generally need scaling because they use threshold-based splits and are not sensitive to differences in numerical scales.
+
+A3. Neural Network Randomness
+
+No, nothing is necessarily broken because neural networks can produce different results across runs due to random initial weights and other randomness during training. Instead of reporting the result from just one run, we should run the model multiple times and report the average MAPE and its standard deviation to show both the typical performance and the variation in results.
+
+A4. Foundation Models and Zero-Shot Forecasting
+
+A foundation model is a large AI model trained on a broad amount of data that can be adapted to perform different tasks. Zero-shot forecasting means using a pre-trained model to forecast future values without training or fine-tuning it specifically on the target dataset. One example is TimesFM, a time-series foundation model developed by Google Research.
+
+A5. Using ChatGPT in Forecasting
+
+The problem is that ChatGPT may generate an unsupported or inaccurate sales prediction because it may not have access to the actual historical data or a validated forecasting model. Its prediction should not be treated as a reliable forecast without testing and verification. A good way to use a chatbot is to help explain forecasting methods, debug R code, or interpret the results of a properly fitted forecasting model.
+
+** Part B **
+## Task 1
+
+```{r}
+library(fpp3)
+library(readr)
+```
+```{r}
+coffee <- readr::read_csv(file.choose(), show_col_types = FALSE) |>
+  mutate(Month = yearmonth(Month)) |>
+  as_tsibble(index = Month, key = Store)
+```
+
+```{r}
+head(coffee)
+nrow(coffee)
+n_keys(coffee)
+has_gaps(coffee)
+colSums(is.na(coffee))
+coffee |> autoplot(Cups)
+```
+```{r}
+coffee |>
+  as_tibble() |>
+  mutate(CalendarMonth = lubridate::month(Month, label = TRUE)) |>
+  group_by(Store, CalendarMonth) |>
+  summarise(
+    AverageCups = mean(Cups),
+    .groups = "drop"
+  ) |>
+  arrange(Store, desc(AverageCups))
+```
+```{r}
+coffee |>
+  as_tibble() |>
+  mutate(Year = lubridate::year(Month)) |>
+  group_by(Store, Year) |>
+  summarise(
+    AverageCups = mean(Cups),
+    .groups = "drop"
+  ) |>
+  arrange(Store, Year)
+```
+
+```{r}
+coffee |>
+  as_tibble() |>
+  mutate(CalendarMonth = lubridate::month(Month, label = TRUE)) |>
+  group_by(Store, CalendarMonth) |>
+  summarise(AverageCups = mean(Cups), .groups = "drop") |>
+  group_by(Store) |>
+  summarise(
+    PeakMonth = as.character(CalendarMonth[which.max(AverageCups)]),
+    PeakSales = max(AverageCups),
+    LowestMonth = as.character(CalendarMonth[which.min(AverageCups)]),
+    LowestSales = min(AverageCups),
+    .groups = "drop"
+  )
+```
+```{r}
+annual_sales <- coffee |>
+  as_tibble() |>
+  mutate(Year = lubridate::year(Month)) |>
+  group_by(Store, Year) |>
+  summarise(AverageCups = mean(Cups), .groups = "drop")
+
+annual_sales |>
+  group_by(Store) |>
+  summarise(
+    Sales_2016 = AverageCups[Year == 2016],
+    Sales_2025 = AverageCups[Year == 2025],
+    Change_Percent = (Sales_2025 / Sales_2016 - 1) * 100,
+    .groups = "drop"
+  )
+```
+ Store Descriptions
+
+-Airport: Airport sales are growing strongly, increasing by approximately 94.34% from 2016 to 2025, with sales peaking in July and reaching their lowest level in February.
+-Campus: Campus sales show moderate growth of approximately 13.32%, with the highest average sales in October and the lowest in July.
+-Downtown: Downtown sales are relatively flat, with a small increase of approximately 2.76%, peaking in December and reaching their lowest level in February.
+-Mall: Mall sales are shrinking, declining by approximately 26.27% from 2016 to 2025, with peak sales in December and the lowest sales in February.
+
+## Task 2
+```{r}
+coffee_all <- coffee |>
+  aggregate_key(Store, Cups = sum(Cups))
+
+n_keys(coffee_all)
+```
+```{r}
+train <- coffee_all |>
+  filter(Month <= yearmonth("2024 Dec"))
+
+range(train$Month)
+nrow(train)
+
+coffee_all |>
+  filter(is_aggregated(Store)) |>
+  autoplot(Cups)
+
+fit_total <- train |>
+  filter(is_aggregated(Store)) |>
+  model(
+    SNaive = SNAIVE(Cups),
+    ETS = ETS(Cups)
+  )
+fit_total |> select(ETS) |> report()
+```
+```{r}
+fit_total <- train |>
+  filter(is_aggregated(Store)) |>
+  model(
+    SNaive = SNAIVE(Cups),
+    ETS = ETS(Cups)
+  )
+accuracy_results <- fit_total |>
+  forecast(h = 12) |>
+  accuracy(coffee_all) |>
+  select(.model, MAPE) |>
+  arrange(MAPE)
+
+accuracy_results
+```
+(a) 
+The hierarchy contains 5 series: four individual store series (Downtown, Campus, Airport, and Mall) and one company total. Only 4 series are free because the company total can be calculated by adding the sales of the four individual stores. Therefore, the company total is not independent and does not need to be forecast separately.
+
+(b) 
+The `<aggregated>` label represents the company-wide total sales obtained by adding the sales of Downtown, Campus, Airport, and Mall. It represents the top level of the forecasting hierarchy rather than an individual café.
+
+(c) 
+The ETS model forecasts the company total better in 2025, with a MAPE of 1.585469%. The Seasonal Naive (SNaive) model has a MAPE of 2.267544%. Since a lower MAPE indicates better forecasting accuracy, ETS is the better-performing model.
+
+(d)
+R selected the ETS(A,A,A) model for the company total. Yes, it includes an additive trend because the middle letter is A, which represents the trend component.
+
+## Task 3
+```{r}
+fit_base <- train |>
+  model(base = ETS(Cups))
+fit_base
+```
+```{r}
+fc_base <- fit_base |>
+  forecast(h = 12)
+direct <- fc_base |>
+  filter(is_aggregated(Store)) |>
+  as_tibble() |>
+  select(Month, direct = .mean)
+
+direct
+
+summed <- fc_base |>
+  filter(!is_aggregated(Store)) |>
+  as_tibble() |>
+  group_by(Month) |>
+  summarise(summed = sum(.mean))
+
+summed
+
+direct |>
+  left_join(summed, by = "Month") |>
+  mutate(gap = direct - summed) |>
+  print(n = 12)
+```
+```{r}
+direct |>
+  left_join(summed, by = "Month") |>
+  mutate(gap = direct - summed) |>
+  filter(Month %in% yearmonth(c("2025 Jan", "2025 Dec"))) |>
+  print(n = 12)
+```
+(a)
+In January 2025, the direct company forecast is approximately 184 thousand cups, while the four store forecasts added together equal approximately 180 thousand cups, resulting in a gap of 4.31 thousand cups. In December 2025, the direct company forecast is approximately 224 thousand cups, while the summed store forecasts equal approximately 217 thousand cups, resulting in a gap of 6.91 thousand cups.
+
+(b)
+The two numbers do not agree because each series was forecast independently using a separate ETS model. The company total forecast is not automatically equal to the sum of the four individual store forecasts. This creates a problem because the owner may receive a different company-wide sales forecast than the total expected by adding the individual store forecasts, making budgeting, inventory planning, and staffing decisions inconsistent.
+
+(c)
+The company total model ETS(A,A,A) includes an additive trend, while all four individual store models (Airport, Campus, Downtown, and Mall) have no trend because their middle letter is N. Therefore, the company model projects additional growth, while the individual store models do not project further trend growth. This difference contributes to the gap between the direct company forecast and the summed store forecasts during 2025.
+
+(d)
+Forecasts are coherent when the forecasts at higher levels of a hierarchy equal the sum of the forecasts at the lower levels. These forecasts are not coherent because the direct company forecast does not equal the sum of the four individual store forecasts.
+
+## Task 4
+```{r}
+fit_rec <- fit_base |>
+  reconcile(
+    bottom_up = bottom_up(base),
+    top_down = top_down(base),
+    mint = min_trace(base, method = "mint_shrink")
+  )
+```
+
+```{r}
+fc_rec <- fit_rec |>
+  forecast(h = 12)
+```
+
+```{r}
+fc_rec |>
+  filter(Month == yearmonth("2025 Jan")) |>
+  as_tibble() |>
+  mutate(level = if_else(is_aggregated(Store), "Company", "Stores")) |>
+  group_by(.model, level) |>
+  summarise(Cups = sum(.mean), .groups = "drop") |>
+  pivot_wider(names_from = level, values_from = Cups)
+```
+(a) 
+The Bottom-up, Top-down, and MinT methods produce coherent forecasts because their company totals equal the sum of the four store forecasts. The original Base forecasts are not coherent because the company forecast is 184.2544 thousand cups, while the sum of the store forecasts is only 179.9426 thousand cups.
+
+(b)
+Bottom-up: This method uses the four individual store forecasts and adds them together to calculate the company total. In January 2025, the company total becomes 179.9426 thousand cups, equal to the sum of the four stores.
+
+Top-down: This method starts with the original company forecast of 184.2544 thousand cups and distributes it among the four stores according to their historical sales shares. Therefore, the company total and the sum of the store forecasts both equal 184.2544 thousand cups.
+
+MinT: This method adjusts both the company and individual store forecasts to produce consistent totals. In January 2025, it adjusts the company total and the sum of the store forecasts to 182.3007 thousand cups, making them equal.
+
+## Task 5
+```{r}
+accuracy_rec <- fc_rec |>
+  accuracy(coffee_all) |>
+  mutate(level = if_else(
+    is_aggregated(Store), "Company", "Stores"
+  )) |>
+  group_by(.model, level) |>
+  summarise(
+    MAPE = mean(MAPE),
+    .groups = "drop"
+  ) |>
+  pivot_wider(
+    names_from = level,
+    values_from = MAPE
+  )
+
+accuracy_rec
+```
+```{r}
+store_accuracy <- fc_rec |>
+  accuracy(coffee_all) |>
+  select(.model, Store, MAPE) |>
+  pivot_wider(
+    names_from = .model,
+    values_from = MAPE
+  )
+
+store_accuracy
+```
+(a)
+For the company total, **Base and Top-down** are tied as the most accurate methods, both with a MAPE of **1.585469%**.
+
+For the individual stores, **Top-down** is the most accurate method, with an average MAPE of **4.747787%**.
+
+(b)
+Bottom-up is the worst method for the company total, with a MAPE of **3.202368%**. This happens because the individual store ETS models do not include a trend, so their forecasts do not fully capture the company's overall growth. Adding these store forecasts together results in less accurate company-level forecasts.
+
+(c)
+Top-down uses the original company-level forecast from the Base model and distributes it among the four stores according to their historical shares. Therefore, the company-level forecast remains unchanged, resulting in exactly the same company MAPE of **1.585469%**.
+
+(d)
+No. Although Base has the best company-level accuracy, its forecasts are not coherent because the company forecast does not equal the sum of the four individual store forecasts. This can create confusion for the owner and store managers when planning sales, inventory, and staffing. Top-down is a better choice because it maintains the company forecast while making the store forecasts add up.
+
+(e)
+Top-down performs worse than Base for the **Mall** store. Its MAPE increases from **5.154499%** under Base to **6.464885%** under Top-down.
+
+## Task 6
+(a) 
+Chronos-2 achieved a MAPE of 1.80%, which is better than the Seasonal Naïve model (2.267544%) but slightly worse than the ETS model (1.585469%). Therefore, I would not switch to Chronos-2 for forecasting the company total because ETS provides better forecasting accuracy and has the lowest MAPE among the three models.
+
+(b)
+Yes, it is possible that Chronos-2 may have seen similar or even the same data during its training if the dataset was publicly available online. This could explain its strong forecasting performance. However, we cannot confirm that the model was exposed to this specific dataset. If the data was private and not publicly available, data leakage would be less likely. Therefore, its accuracy should be interpreted carefully.
+
+(c)
+For planning 2026, I recommend using the Top-down forecasting method. It provides a company-level MAPE of 1.585469%, which is better than the Seasonal Naïve model's MAPE of 2.267544%. It also achieves the lowest average store-level MAPE of 4.747787% among the reconciliation methods. Top-down maintains the company forecast and distributes it among the four stores based on their historical sales shares, ensuring that the individual store forecasts add up exactly to the company total. This consistency is important for coordinating inventory, staffing, and sales targets across all locations. One caution is that these accuracy results are based on the 2025 test period, so actual sales in 2026 may differ from the forecasts. The forecasts should therefore be monitored and updated as new sales data becomes available.
+
+# Reference
+https://chatgpt.com/share/6b18b2ef-f3a0-83e9-8eab-d5e920926554
+
+
+
+
+
+
+
+
+
+
